@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+out/
+.env
+.env.local
+*.log
+.DS_Store
+coverage/
+.vite/
+apps/api/data/
+apps/desktop/release/
+*.db
+*.db-journal
+.idea/
+.vscode/

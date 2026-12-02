@@ -1,0 +1,20 @@
+{
+  "name": "mitshare",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MIT Share — screen sharing with shareable browser links",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @mitshare/api",
+    "dev:web": "npm run dev -w @mitshare/web",
+    "dev:desktop": "npm run dev -w @mitshare/desktop",
+    "build": "npm run build -w @mitshare/shared && npm run build -w @mitshare/api && npm run build -w @mitshare/web && npm run build -w @mitshare/desktop",
+    "test": "npm run test -w @mitshare/api --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

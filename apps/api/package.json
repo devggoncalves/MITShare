@@ -1,0 +1,29 @@
+{
+  "name": "@mitshare/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "tsx --test src/**/*.test.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.1.0",
+    "@fastify/rate-limit": "^10.3.0",
+    "@mitshare/shared": "*",
+    "better-sqlite3": "^11.10.0",
+    "dotenv": "^17.2.1",
+    "fastify": "^5.4.0",
+    "livekit-server-sdk": "^2.13.0",
+    "nanoid": "^5.1.5",
+    "zod": "^4.0.17"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.3.0",
+    "tsx": "^4.20.4",
+    "typescript": "^5.9.2"
+  }
+}

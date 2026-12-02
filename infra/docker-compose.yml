@@ -1,0 +1,33 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  livekit:
+    image: livekit/livekit-server:v1.9.0
+    command: --config /etc/livekit.yaml
+    restart: unless-stopped
+    depends_on:
+      - redis
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+
+  # Optional TURN for restrictive NATs: docker compose --profile turn up -d
+  coturn:
+    profiles: ["turn"]
+    image: coturn/coturn:4.6.2
+    network_mode: host
+    command: >
+      -n
+      --log-file=stdout
+      --listening-port=3478
+      --fingerprint
+      --lt-cred-mech
+      --user=mitshare:mitshareturn
+      --realm=mitshare.local

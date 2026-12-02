@@ -1,0 +1,14 @@
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+redis:
+  address: redis:6379
+keys:
+  # MUST match .env LIVEKIT_API_KEY / LIVEKIT_API_SECRET
+  devkey: secret_please_change_me_in_production_32chars
+logging:
+  level: info
+room:
+  auto_create: true
