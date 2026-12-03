@@ -62,6 +62,8 @@ MITShare/
 - [x] Docker compose for LiveKit
 - [x] PROJECT_CONTEXT + README + API docs
 - [x] API unit tests (room code + password gate)
+- [x] Visual identity aligned with MITFPS (preto + vermelho, wordmark MIT/SHARE)
+- [x] Vercel config for free web hosting (`vercel.json` + `docs/vercel.md`)
 
 ## Not implemented yet (do not fake)
 

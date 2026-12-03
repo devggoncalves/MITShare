@@ -98,7 +98,10 @@ export default function WatchPage() {
     return (
       <main className="shell">
         <form className="card join" onSubmit={handleJoin}>
-          <p className="eyebrow">MIT Share</p>
+          <p className="brand" style={{ fontSize: "1.6rem", marginBottom: 8 }}>
+            <span className="mit">MIT</span>
+            <span className="share">SHARE</span>
+          </p>
           <h1>{title}</h1>
           <p className="muted">
             {info
@@ -130,7 +133,7 @@ export default function WatchPage() {
     <main className="shell watch">
       <header className="watch-bar">
         <div>
-          <p className="eyebrow">Ao vivo</p>
+          <p className="eyebrow live-dot">Ao vivo</p>
           <h1>{title}</h1>
         </div>
         <div className="watch-meta">

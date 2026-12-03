@@ -8,6 +8,8 @@ Compartilhamento de tela com link — host no Desktop, espectadores no navegador
 - **API:** Fastify + SQLite (MVP) — salas, senha, tokens LiveKit.
 - **Web:** Vite + React — ` /s/:code `
 - **Desktop:** Electron — captura monitor/janela + áudio do sistema (Windows).
+- **Visual:** mesma linha do MITFPS (preto + vermelho).
+- **Vercel (grátis):** só o viewer web — ver [docs/vercel.md](docs/vercel.md).
 
 Detalhes: [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) · [docs/architecture.md](docs/architecture.md) · [docs/api.md](docs/api.md)
 

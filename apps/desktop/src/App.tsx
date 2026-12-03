@@ -149,7 +149,10 @@ export default function App() {
     <div className="app">
       <header className="top">
         <div>
-          <p className="eyebrow">MIT Share</p>
+          <p className="brand">
+            <span className="mit">MIT</span>
+            <span className="share">SHARE</span>
+          </p>
           <h1>Compartilhar tela</h1>
         </div>
         <div className={`pill ${status}`}>{status === "live" ? "AO VIVO" : "Pronto"}</div>
