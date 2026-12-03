@@ -1,0 +1,6 @@
+apps/desktop/release
+**/release
+**/*.exe
+apps/api/data
+**/*.db
+.git
