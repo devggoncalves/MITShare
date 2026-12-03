@@ -16,5 +16,9 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "@vercel/node": "^5.3.6",
+    "livekit-server-sdk": "^2.13.0"
   }
 }

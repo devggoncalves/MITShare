@@ -1,11 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "npm install --workspace=@mitshare/shared --workspace=@mitshare/web --include-workspace-root --ignore-scripts",
+  "installCommand": "npm install --workspace=@mitshare/shared --workspace=@mitshare/web --include-workspace-root --ignore-scripts --no-audit --no-fund",
   "buildCommand": "npm run build -w @mitshare/shared && npm run build -w @mitshare/web",
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     { "source": "/s/:code", "destination": "/index.html" },
-    { "source": "/((?!assets/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
   ]
 }

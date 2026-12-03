@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
 import { QUALITY_PRESETS, QualityPresetId } from "@mitshare/shared";
 import { createRoom, reportViewers, setRoomStatus } from "./api";
-import { captureSource } from "./capture";
+import { captureSource, type CaptureStats } from "./capture";
 
 type Source = MitShareSource;
 
 export default function App() {
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, setSelected] = useState<string>("");
-  const [quality, setQuality] = useState<QualityPresetId>("720p30");
+  const [quality, setQuality] = useState<QualityPresetId>("1080p60");
   const [includeAudio, setIncludeAudio] = useState(true);
   const [password, setPassword] = useState("");
   const [title, setTitle] = useState("Minha tela");
@@ -19,6 +19,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<string | null>("Procurando atualização…");
+  const [appVersion, setAppVersion] = useState<string>("");
+  const [captureStats, setCaptureStats] = useState<CaptureStats | null>(null);
 
   const roomRef = useRef<Room | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -38,6 +41,37 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void window.mitshare.getVersion().then(setAppVersion).catch(() => undefined);
+
+    const off = window.mitshare.onUpdaterEvent((payload) => {
+      if (payload.type === "checking") setUpdateInfo("Procurando atualização…");
+      if (payload.type === "available") {
+        setUpdateInfo(`Nova versão ${payload.version} encontrada. Baixando…`);
+      }
+      if (payload.type === "not-available") {
+        setUpdateInfo(payload.version ? `Você está na versão mais recente (v${payload.version}).` : "Você está na versão mais recente.");
+        window.setTimeout(() => setUpdateInfo(null), 4000);
+      }
+      if (payload.type === "progress") {
+        setUpdateInfo(`Baixando atualização… ${Math.round(payload.percent)}%`);
+      }
+      if (payload.type === "downloaded") {
+        setUpdateInfo(`Versão ${payload.version} pronta. Reiniciando para instalar…`);
+      }
+      if (payload.type === "error") {
+        setUpdateInfo(`Auto-update: ${payload.message}`);
+      }
+    });
+
+    void window.mitshare.checkForUpdates();
+    const retry = window.setTimeout(() => void window.mitshare.checkForUpdates(), 5000);
+    return () => {
+      off();
+      window.clearTimeout(retry);
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       void stopShare(true);
     };
@@ -47,6 +81,13 @@ export default function App() {
     () => sources.find((s) => s.id === selected),
     [sources, selected],
   );
+
+  function syncViewerCount(room: Room) {
+    const count = room.remoteParticipants.size;
+    setViewers(count);
+    const session = sessionRef.current;
+    if (session) void reportViewers(session.code, session.hostSecret, count);
+  }
 
   async function startShare() {
     if (!selected) return;
@@ -62,19 +103,35 @@ export default function App() {
         password: password.trim() || undefined,
       });
 
-      sessionRef.current = { code: created.room.code, hostSecret: created.hostSecret };
+      sessionRef.current = {
+        code: created.room.code,
+        hostSecret: created.hostSecret,
+      };
       setShareUrl(created.shareUrl);
 
-      const media = await captureSource(selected, quality, includeAudio);
+      const { stream: media, stats } = await captureSource(selected, quality, includeAudio);
       localStreamRef.current = media;
+      setCaptureStats(stats);
       if (previewRef.current) {
         previewRef.current.srcObject = media;
         await previewRef.current.play().catch(() => undefined);
       }
 
-      const room = new Room({ adaptiveStream: true, dynacast: true });
+      const preset = QUALITY_PRESETS[quality];
+      const room = new Room({
+        adaptiveStream: false,
+        dynacast: false,
+        publishDefaults: {
+          videoCodec: "h264",
+          screenShareEncoding: {
+            maxBitrate: preset.maxBitrate,
+            maxFramerate: preset.maxFramerate,
+          },
+          screenShareSimulcastLayers: [],
+          degradationPreference: preset.maxFramerate >= 60 ? "maintain-framerate" : "maintain-resolution",
+        },
+      });
       roomRef.current = room;
-
       room.on(RoomEvent.ParticipantConnected, () => syncViewerCount(room));
       room.on(RoomEvent.ParticipantDisconnected, () => syncViewerCount(room));
 
@@ -83,10 +140,13 @@ export default function App() {
       for (const track of media.getVideoTracks()) {
         await room.localParticipant.publishTrack(track, {
           source: Track.Source.ScreenShare,
+          simulcast: false,
+          videoCodec: "h264",
           videoEncoding: {
-            maxBitrate: QUALITY_PRESETS[quality].maxBitrate,
-            maxFramerate: QUALITY_PRESETS[quality].maxFramerate,
+            maxBitrate: preset.maxBitrate,
+            maxFramerate: preset.maxFramerate,
           },
+          degradationPreference: preset.maxFramerate >= 60 ? "maintain-framerate" : "maintain-resolution",
         });
       }
       for (const track of media.getAudioTracks()) {
@@ -104,13 +164,6 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }
-
-  function syncViewerCount(room: Room) {
-    const count = room.remoteParticipants.size;
-    setViewers(count);
-    const session = sessionRef.current;
-    if (session) void reportViewers(session.code, session.hostSecret, count);
   }
 
   async function stopShare(silent = false) {
@@ -135,6 +188,7 @@ export default function App() {
 
     setStatus("idle");
     setViewers(0);
+    setCaptureStats(null);
     if (!silent) setShareUrl("");
   }
 
@@ -148,15 +202,33 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <div>
-          <p className="brand">
-            <span className="mit">MIT</span>
-            <span className="share">SHARE</span>
-          </p>
-          <h1>Compartilhar tela</h1>
+        <div className="brand-lockup">
+          <img className="brand-mark" src="./logo.jpg" alt="MIT Share" />
+          <div>
+            <p className="brand">
+              <span className="mit">MIT</span>
+              <span className="share">SHARE</span>
+            </p>
+            <h1>Compartilhar tela</h1>
+          </div>
         </div>
-        <div className={`pill ${status}`}>{status === "live" ? "AO VIVO" : "Pronto"}</div>
+        <div className="top-actions">
+          {appVersion && <span className="version-chip">v{appVersion}</span>}
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              setUpdateInfo("Procurando atualização…");
+              void window.mitshare.checkForUpdates();
+            }}
+          >
+            Verificar update
+          </button>
+          <div className={`pill ${status}`}>{status === "live" ? "AO VIVO" : "Pronto"}</div>
+        </div>
       </header>
+
+      {updateInfo && <p className="update-banner">{updateInfo}</p>}
 
       <section className="grid">
         <div className="panel">
@@ -242,6 +314,11 @@ export default function App() {
                 </button>
               </div>
               <p className="meta">{viewers} espectador(es) · {selectedSource?.name}</p>
+              {captureStats && (
+                <p className="meta capture-stats">
+                  Captura real: {captureStats.width}×{captureStats.height} @ {captureStats.frameRate} fps
+                </p>
+              )}
             </div>
           )}
 

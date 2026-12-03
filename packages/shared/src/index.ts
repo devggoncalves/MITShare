@@ -15,11 +15,11 @@ export interface QualityPreset {
 }
 
 export const QUALITY_PRESETS: Record<QualityPresetId, QualityPreset> = {
-  "480p30": { id: "480p30", label: "480p · 30 FPS", width: 854, height: 480, maxFramerate: 30, maxBitrate: 1_200_000 },
-  "720p30": { id: "720p30", label: "720p · 30 FPS", width: 1280, height: 720, maxFramerate: 30, maxBitrate: 2_500_000 },
-  "720p60": { id: "720p60", label: "720p · 60 FPS", width: 1280, height: 720, maxFramerate: 60, maxBitrate: 4_000_000 },
-  "1080p30": { id: "1080p30", label: "1080p · 30 FPS", width: 1920, height: 1080, maxFramerate: 30, maxBitrate: 4_500_000 },
-  "1080p60": { id: "1080p60", label: "1080p · 60 FPS", width: 1920, height: 1080, maxFramerate: 60, maxBitrate: 6_500_000 },
+  "480p30": { id: "480p30", label: "480p · 30 FPS", width: 854, height: 480, maxFramerate: 30, maxBitrate: 2_000_000 },
+  "720p30": { id: "720p30", label: "720p · 30 FPS", width: 1280, height: 720, maxFramerate: 30, maxBitrate: 4_000_000 },
+  "720p60": { id: "720p60", label: "720p · 60 FPS", width: 1280, height: 720, maxFramerate: 60, maxBitrate: 7_000_000 },
+  "1080p30": { id: "1080p30", label: "1080p · 30 FPS", width: 1920, height: 1080, maxFramerate: 30, maxBitrate: 8_000_000 },
+  "1080p60": { id: "1080p60", label: "1080p · 60 FPS", width: 1920, height: 1080, maxFramerate: 60, maxBitrate: 12_000_000 },
 };
 
 export type RoomVisibility = "public" | "password";
@@ -53,9 +53,9 @@ export interface CreateRoomRequest {
 export interface CreateRoomResponse {
   room: RoomPublicInfo;
   shareUrl: string;
+  hostSecret: string;
   hostToken: string;
   livekitUrl: string;
-  hostSecret: string;
 }
 
 export interface JoinRoomRequest {
