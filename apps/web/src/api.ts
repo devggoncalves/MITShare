@@ -8,6 +8,17 @@ async function parse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
+export type DiscordInfo = {
+  inviteUrl: string | null;
+  label: string;
+  shareRoles?: string[];
+  note?: string;
+};
+
+export async function fetchDiscordInfo(): Promise<DiscordInfo> {
+  return parse(await fetch(`${API_BASE}/api/discord`));
+}
+
 export async function fetchRoom(code: string): Promise<RoomPublicInfo> {
   const data = await parse<{ room: RoomPublicInfo }>(
     await fetch(`${API_BASE}/api/rooms/${encodeURIComponent(code)}`),

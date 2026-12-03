@@ -38,10 +38,143 @@ h1, h2, h3, .brand {
 .app-shell {
   height: 100%;
   display: grid;
-  grid-template-columns: var(--sidebar-w) 1fr;
+  grid-template-rows: 52px 1fr;
   background:
     radial-gradient(900px 480px at 0% 0%, rgba(123, 60, 255, 0.14), transparent 55%),
     linear-gradient(180deg, #08080d, #07070a);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, #000);
+}
+
+.app-body {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--sidebar-w) 1fr;
+}
+
+.license-gate {
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px 18px;
+}
+
+.license-card {
+  width: min(420px, 100%);
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  text-align: center;
+  padding: 28px 22px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 92%, #000);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+.license-card h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.license-card .brand-mark {
+  width: 64px;
+  height: 64px;
+}
+
+.license-card p {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.92rem;
+}
+
+.license-form {
+  width: 100%;
+  display: grid;
+  gap: 12px;
+  text-align: left;
+  margin-top: 6px;
+}
+
+.license-form .primary {
+  width: 100%;
+}
+
+/* —— Custom titlebar (frameless) —— */
+.titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px 0 14px;
+  background: rgba(10, 9, 12, 0.9);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+
+.titlebar-drag {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  -webkit-app-region: drag;
+}
+
+.titlebar-mark {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.titlebar-brand {
+  font-size: 0.92rem;
+}
+
+.titlebar-ver {
+  color: var(--muted);
+  font-size: 0.72rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.chrome-btn {
+  width: 34px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.chrome-btn:hover {
+  background: rgba(123, 60, 255, 0.16);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.chrome-btn:active {
+  transform: translateY(1px);
+}
+
+.chrome-close:hover {
+  background: rgba(255, 77, 109, 0.22);
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+  color: #ffd0d9;
 }
 
 /* —— Sidebar —— */
@@ -192,19 +325,55 @@ h1, h2, h3, .brand {
   padding: 18px 22px 22px;
 }
 
-.update-toast {
+.update-overlay {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 40;
-  max-width: min(360px, calc(100vw - 36px));
-  padding: 10px 14px;
-  border-radius: 12px;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 5, 8, 0.72);
+  backdrop-filter: blur(8px);
+  animation: update-fade-in 220ms ease;
+}
+
+.update-overlay.scanning .update-card {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+.update-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: min(360px, calc(100vw - 48px));
+  padding: 16px 18px;
+  border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
   background: rgba(18, 18, 24, 0.96);
   color: var(--text);
-  font-size: 0.85rem;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  font-size: 0.9rem;
+}
+
+.update-card p {
+  margin: 0;
+}
+
+.update-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, var(--line));
+  border-top-color: var(--accent-hot);
+  animation: update-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes update-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes update-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* —— Transmit layout —— */
@@ -295,6 +464,20 @@ label.check {
   grid-template-columns: auto 1fr;
   align-items: center;
   gap: 8px;
+}
+
+.checks-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.checks-row .check {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: #0e0e14;
 }
 
 input, select, textarea {
@@ -413,7 +596,7 @@ button { font: inherit; cursor: pointer; }
 }
 
 @media (max-width: 980px) {
-  .app-shell { grid-template-columns: 1fr; }
+  .app-body { grid-template-columns: 1fr; }
   .sidebar {
     flex-direction: row;
     flex-wrap: wrap;
@@ -425,4 +608,5 @@ button { font: inherit; cursor: pointer; }
   .nav { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }
   .sidebar-footer { margin-top: 0; border-top: 0; margin-left: auto; }
   .transmit-grid { grid-template-columns: 1fr; }
+  .checks-row { grid-template-columns: 1fr; }
 }

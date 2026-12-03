@@ -1,0 +1,20 @@
+{
+  "name": "@mitshare/discord-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MIT Share Discord — criar transmissão + cargo MitScreamer",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "register": "node src/register-commands.js",
+    "setup-role": "node src/setup-mitscreamer.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.7"
+  }
+}

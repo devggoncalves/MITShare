@@ -22,6 +22,9 @@ export interface RoomTicket {
   viewerCount: number;
   createdAt: string;
   endsAt: string;
+  /** Mensagem pública no Discord (#mit-share) — apagada ao encerrar. */
+  discordChannelId?: string | null;
+  discordMessageId?: string | null;
 }
 
 function env(name: string, fallback: string): string {

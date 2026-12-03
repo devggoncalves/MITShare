@@ -67,3 +67,73 @@ export async function reportViewers(code: string, hostSecret: string, count: num
     body: JSON.stringify({ hostSecret, count }),
   });
 }
+
+export type DiscordInfo = {
+  inviteUrl: string | null;
+  label: string;
+  shareRoles?: string[];
+  note?: string;
+};
+
+export async function fetchDiscordInfo(): Promise<DiscordInfo> {
+  return request<DiscordInfo>("/api/discord");
+}
+
+export async function announceDiscord(code: string, hostSecret: string) {
+  return request<{ ok: boolean; skipped?: boolean; shareUrl?: string }>(
+    "/api/discord/announce",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, hostSecret }),
+    },
+  );
+}
+
+export async function claimHostRoom(code: string, hostSecret: string): Promise<CreateRoomResponse> {
+  return request<CreateRoomResponse>(`/api/rooms/${encodeURIComponent(code)}/host`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hostSecret }),
+  });
+}
+
+export type LicenseStatus = {
+  mode: "open" | "key";
+  requiresActivation: boolean;
+  keyId: string | null;
+  ttlDays: number;
+  graceHours: number;
+};
+
+export type LicenseResult = {
+  ok: boolean;
+  mode?: "open" | "key";
+  requiresActivation?: boolean;
+  token?: string;
+  expiresAt?: string;
+  keyId?: string;
+  ttlDays?: number;
+  reason?: string;
+  error?: string;
+};
+
+export async function fetchLicenseStatus(): Promise<LicenseStatus> {
+  return request<LicenseStatus>("/api/license");
+}
+
+export async function verifyLicense(token: string): Promise<LicenseResult> {
+  return request<LicenseResult>("/api/license", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "verify", token }),
+  });
+}
+
+export async function activateLicense(key: string): Promise<LicenseResult> {
+  return request<LicenseResult>("/api/license", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "activate", key }),
+  });
+}

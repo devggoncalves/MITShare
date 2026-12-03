@@ -9,15 +9,52 @@ const {
   nativeImage,
 } = require("electron");
 const path = require("node:path");
+const { setLivePresence, clearPresence, destroyPresence } = require("./presence.cjs");
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
 let tray = null;
 let autoUpdaterRef = null;
 let isQuitting = false;
+/** @type {{ code: string, secret: string } | null} */
+let pendingDeepLink = null;
+
+const PROTOCOL = "mitshare";
 
 function iconPath() {
   return path.join(__dirname, "../assets/icon.ico");
+}
+
+function parseDeepLink(url) {
+  if (!url || typeof url !== "string") return null;
+  try {
+    const normalized = url.replace(`${PROTOCOL}://`, "https://mitshare.local/");
+    const u = new URL(normalized);
+    const code = (u.searchParams.get("code") || "").toUpperCase();
+    const secret = u.searchParams.get("secret") || "";
+    if (!code || !secret) return null;
+    if (u.pathname.replace(/^\//, "") !== "host" && !u.hostname.includes("host")) {
+      // mitshare://host?code=&secret= → hostname "host"
+      if (u.hostname !== "host" && !u.pathname.includes("host")) {
+        // still accept if query present
+      }
+    }
+    return { code, secret };
+  } catch {
+    return null;
+  }
+}
+
+function findDeepLinkInArgv(argv = process.argv) {
+  return argv.map(parseDeepLink).find(Boolean) || null;
+}
+
+function sendDeepLink(payload) {
+  if (!payload) return;
+  pendingDeepLink = payload;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("deep-link", payload);
+  }
 }
 
 function sendUpdater(payload) {
@@ -123,18 +160,35 @@ function setupAutoUpdater() {
     sendUpdater({ type: "downloaded", version: info.version });
     setTimeout(() => {
       try {
+        // silent + relaunch: instala no próprio app sem abrir o wizard do NSIS
         isQuitting = true;
-        autoUpdater.quitAndInstall(false, true);
+        destroyPresence();
+        if (tray) {
+          try {
+            tray.destroy();
+          } catch {
+            /* ignore */
+          }
+          tray = null;
+        }
+        autoUpdater.quitAndInstall(true, true);
       } catch (err) {
         sendUpdater({
           type: "error",
           message: `Update baixado, mas falhou ao instalar: ${err?.message || String(err)}`,
         });
       }
-    }, 1200);
+    }, 800);
   });
   autoUpdater.on("error", (err) => {
-    sendUpdater({ type: "error", message: err?.message || String(err) });
+    const raw = err?.message || String(err);
+    // Missing GitHub release feed / 404 → treat as "no update", not a scary overlay dump.
+    if (/latest\.yml|404|ENOTFOUND|net::ERR_/i.test(raw)) {
+      sendUpdater({ type: "not-available", version: app.getVersion() });
+      return;
+    }
+    const short = raw.split("\n")[0].slice(0, 120);
+    sendUpdater({ type: "error", message: short });
   });
 
   const kick = () => {
@@ -158,6 +212,8 @@ function createWindow() {
     title: "MIT Share",
     icon: iconPath(),
     show: false,
+    frame: false,
+    titleBarStyle: "hidden",
     maximizable: false,
     fullscreenable: false,
     webPreferences: {
@@ -170,6 +226,13 @@ function createWindow() {
 
   mainWindow.once("ready-to-show", () => {
     mainWindow.show();
+    if (pendingDeepLink) {
+      sendDeepLink(pendingDeepLink);
+    }
+  });
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (pendingDeepLink) sendDeepLink(pendingDeepLink);
   });
 
   mainWindow.on("maximize", () => {
@@ -183,8 +246,8 @@ function createWindow() {
 
   mainWindow.on("close", (event) => {
     if (!isQuitting) {
-      // Close still exits; only minimize goes to tray.
-      isQuitting = true;
+      event.preventDefault();
+      hideToTray();
     }
   });
 
@@ -195,22 +258,69 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(() => {
-  createTray();
-  createWindow();
-  setupAutoUpdater();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    else showMainWindow();
+// Single instance — deep links on Windows arrive via second-instance argv
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, argv) => {
+    const link = findDeepLinkInArgv(argv);
+    if (link) sendDeepLink(link);
+    showMainWindow();
   });
-});
+
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [
+        path.resolve(process.argv[1]),
+      ]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient(PROTOCOL);
+  }
+
+  // macOS
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    const link = parseDeepLink(url);
+    if (link) sendDeepLink(link);
+  });
+
+  pendingDeepLink = findDeepLinkInArgv(process.argv);
+
+  app.whenReady().then(() => {
+    createTray();
+    createWindow();
+    setupAutoUpdater();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else showMainWindow();
+    });
+  });
+}
 
 app.on("before-quit", () => {
   isQuitting = true;
+  destroyPresence();
 });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+
+ipcMain.handle("discord:setPresence", async (_evt, payload) => {
+  if (!payload) {
+    clearPresence();
+    return { ok: true };
+  }
+  setLivePresence(payload);
+  return { ok: true };
+});
+
+ipcMain.handle("deepLink:consume", async () => {
+  const link = pendingDeepLink;
+  pendingDeepLink = null;
+  return link;
 });
 
 ipcMain.handle("sources:list", async () => {
@@ -230,4 +340,14 @@ ipcMain.handle("sources:list", async () => {
 
 ipcMain.handle("shell:openExternal", async (_evt, url) => {
   await shell.openExternal(url);
+});
+
+ipcMain.handle("window:minimize", async () => {
+  hideToTray();
+});
+
+ipcMain.handle("window:close", async () => {
+  isQuitting = true;
+  destroyPresence();
+  app.quit();
 });

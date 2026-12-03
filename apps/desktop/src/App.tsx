@@ -1,11 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
 import { QUALITY_PRESETS, QualityPresetId } from "@mitshare/shared";
-import { createRoom, reportViewers, setRoomStatus } from "./api";
+import {
+  announceDiscord,
+  claimHostRoom,
+  createRoom,
+  fetchDiscordInfo,
+  reportViewers,
+  setRoomStatus,
+  type DiscordInfo,
+} from "./api";
 import { captureSource, type CaptureStats } from "./capture";
+import {
+  resolveLicenseGate,
+  submitActivationKey,
+  type LicenseGateState,
+} from "./license";
 
 type Source = MitShareSource;
-type NavId = "transmit" | "history" | "prefs" | "about";
+type NavId = "transmit" | "history" | "prefs" | "about" | "discord";
+type PendingHost = { code: string; secret: string };
 
 type HistoryItem = {
   code: string;
@@ -47,10 +61,18 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<string | null>(null);
+  const [updateScanning, setUpdateScanning] = useState(true);
   const [appVersion, setAppVersion] = useState<string>("");
   const [captureStats, setCaptureStats] = useState<CaptureStats | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
   const [hostName, setHostName] = useState("Host");
+  const [discordAnnounce, setDiscordAnnounce] = useState(true);
+  const [discordInfo, setDiscordInfo] = useState<DiscordInfo | null>(null);
+  const [discordError, setDiscordError] = useState<string | null>(null);
+  const [pendingHost, setPendingHost] = useState<PendingHost | null>(null);
+  const [license, setLicense] = useState<LicenseGateState>({ status: "checking" });
+  const [activationKey, setActivationKey] = useState("");
+  const [activationBusy, setActivationBusy] = useState(false);
 
   const roomRef = useRef<Room | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -72,11 +94,13 @@ export default function App() {
         includeAudio?: boolean;
         hostName?: string;
         title?: string;
+        discordAnnounce?: boolean;
       };
       if (prefs.quality && QUALITY_PRESETS[prefs.quality]) setQuality(prefs.quality);
       if (typeof prefs.includeAudio === "boolean") setIncludeAudio(prefs.includeAudio);
       if (prefs.hostName?.trim()) setHostName(prefs.hostName);
       if (prefs.title?.trim()) setTitle(prefs.title);
+      if (typeof prefs.discordAnnounce === "boolean") setDiscordAnnounce(prefs.discordAnnounce);
     } catch {
       // ignore
     }
@@ -85,40 +109,115 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(
       PREFS_KEY,
-      JSON.stringify({ quality, includeAudio, hostName, title }),
+      JSON.stringify({ quality, includeAudio, hostName, title, discordAnnounce }),
     );
-  }, [quality, includeAudio, hostName, title]);
+  }, [quality, includeAudio, hostName, title, discordAnnounce]);
 
   useEffect(() => {
+    void fetchDiscordInfo()
+      .then((info) => {
+        setDiscordInfo(info);
+        setDiscordError(null);
+      })
+      .catch((err) => {
+        setDiscordError(err instanceof Error ? err.message : "Falha ao carregar Discord");
+      });
+  }, []);
+
+  useEffect(() => {
+    function applyDeepLink(link: DeepLinkHost | null) {
+      if (!link?.code || !link?.secret) return;
+      setPendingHost({ code: link.code, secret: link.secret });
+      setTitle((t) => (t === "Minha tela" ? `Sala ${link.code}` : t));
+      setNav("transmit");
+      setError(null);
+    }
+
+    void window.mitshare.consumeDeepLink().then(applyDeepLink).catch(() => undefined);
+    return window.mitshare.onDeepLink(applyDeepLink);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const next = await resolveLicenseGate();
+      if (!cancelled) setLicense(next);
+    })();
+    const recheck = window.setInterval(() => {
+      void resolveLicenseGate().then((next) => {
+        if (!cancelled) setLicense(next);
+      });
+    }, 6 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(recheck);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (license.status !== "ready") return;
     void refreshSources();
     const id = window.setInterval(() => void refreshSources(), 4000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [license.status]);
 
   useEffect(() => {
     void window.mitshare.getVersion().then(setAppVersion).catch(() => undefined);
 
+    let hideScanTimer: number | undefined;
     const off = window.mitshare.onUpdaterEvent((payload) => {
-      // Keep silent for checking / up-to-date; only surface download/install.
+      if (payload.type === "checking") {
+        setUpdateScanning(true);
+        setUpdateInfo("Buscando atualizações…");
+      }
       if (payload.type === "available") {
-        setUpdateInfo(`Atualizando para v${payload.version}…`);
+        setUpdateScanning(true);
+        setUpdateInfo(`Atualização encontrada · v${payload.version}`);
       }
       if (payload.type === "progress") {
+        setUpdateScanning(true);
         setUpdateInfo(`Baixando atualização… ${Math.round(payload.percent)}%`);
       }
       if (payload.type === "downloaded") {
+        setUpdateScanning(false);
         setUpdateInfo(`v${payload.version} pronta. Reiniciando…`);
       }
-      if (payload.type === "error" || payload.type === "not-available" || payload.type === "checking") {
-        // no noisy banner
+      if (payload.type === "not-available") {
+        setUpdateScanning(false);
+        setUpdateInfo("Você está na versão mais recente.");
+        hideScanTimer = window.setTimeout(() => setUpdateInfo(null), 1400);
+      }
+      if (payload.type === "error") {
+        const raw = payload.message || "";
+        // Feed ausente / rede: não assusta o usuário com stack do electron-updater
+        if (/latest\.yml|404|ENOTFOUND|net::ERR_|HttpError/i.test(raw)) {
+          setUpdateScanning(false);
+          setUpdateInfo("Você está na versão mais recente.");
+          hideScanTimer = window.setTimeout(() => setUpdateInfo(null), 1400);
+          return;
+        }
+        setUpdateScanning(false);
+        setUpdateInfo("Não foi possível verificar atualizações agora.");
+        hideScanTimer = window.setTimeout(() => setUpdateInfo(null), 2200);
       }
     });
 
+    setUpdateScanning(true);
+    setUpdateInfo("Buscando atualizações…");
     void window.mitshare.checkForUpdates();
     const retry = window.setTimeout(() => void window.mitshare.checkForUpdates(), 8000);
+    // fallback se o updater não responder (dev)
+    const fallback = window.setTimeout(() => {
+      setUpdateScanning((on) => {
+        if (on) setUpdateInfo(null);
+        return false;
+      });
+    }, 14000);
     return () => {
       off();
       window.clearTimeout(retry);
+      window.clearTimeout(fallback);
+      if (hideScanTimer) window.clearTimeout(hideScanTimer);
     };
   }, []);
 
@@ -137,6 +236,7 @@ export default function App() {
     transmit: "Transmitir",
     history: "Histórico",
     prefs: "Preferências",
+    discord: "Discord",
     about: "Sobre",
   }[nav];
 
@@ -144,6 +244,7 @@ export default function App() {
     transmit: "Escolha a fonte, ajuste a qualidade e gere o link.",
     history: "Links recentes gerados neste computador.",
     prefs: "Padrões usados ao iniciar uma transmissão.",
+    discord: "Servidor MIT FPS · cargos e anúncios de live.",
     about: "Identidade e versão do MIT Share.",
   }[nav];
 
@@ -166,24 +267,28 @@ export default function App() {
     if (!selected) return;
     setBusy(true);
     setError(null);
+    const fromDiscord = Boolean(pendingHost);
     try {
-      const created = await createRoom({
-        title,
-        hostDisplayName: hostName.trim() || "Host",
-        quality,
-        includeAudio,
-        visibility: password.trim() ? "password" : "public",
-        password: password.trim() || undefined,
-      });
+      const created = pendingHost
+        ? await claimHostRoom(pendingHost.code, pendingHost.secret)
+        : await createRoom({
+            title,
+            hostDisplayName: hostName.trim() || "Host",
+            quality,
+            includeAudio,
+            visibility: password.trim() ? "password" : "public",
+            password: password.trim() || undefined,
+          });
 
       sessionRef.current = {
         code: created.room.code,
         hostSecret: created.hostSecret,
       };
       setShareUrl(created.shareUrl);
+      setPendingHost(null);
       pushHistory({
         code: created.room.code,
-        title,
+        title: created.room.title || title,
         shareUrl: created.shareUrl,
         at: new Date().toISOString(),
       });
@@ -238,6 +343,19 @@ export default function App() {
       setStatus("live");
       syncViewerCount(room);
       setNav("transmit");
+
+      void window.mitshare
+        .setDiscordPresence({
+          title: created.room.title || title,
+          code: created.room.code,
+          shareUrl: created.shareUrl,
+        })
+        .catch(() => undefined);
+
+      // Sala do /mitshare já postou no #mit-share; senão só posta se "Transmitir no Discord".
+      if (discordAnnounce && !fromDiscord) {
+        void announceDiscord(created.room.code, created.hostSecret).catch(() => undefined);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao iniciar");
       await stopShare(true);
@@ -266,6 +384,8 @@ export default function App() {
       } catch { /* ignore */ }
     }
 
+    void window.mitshare.setDiscordPresence(null).catch(() => undefined);
+
     setStatus("idle");
     setViewers(0);
     setCaptureStats(null);
@@ -284,8 +404,120 @@ export default function App() {
     saveHistory([]);
   }
 
+  async function onActivate(e: FormEvent) {
+    e.preventDefault();
+    setActivationBusy(true);
+    try {
+      const next = await submitActivationKey(activationKey);
+      setLicense(next);
+      if (next.status === "ready") setActivationKey("");
+    } catch (err) {
+      setLicense({
+        status: "need-key",
+        message: err instanceof Error ? err.message : "Falha na ativação.",
+        info: {
+          mode: "key",
+          requiresActivation: true,
+          keyId: null,
+          ttlDays: 30,
+          graceHours: 72,
+        },
+      });
+    } finally {
+      setActivationBusy(false);
+    }
+  }
+
+  const licenseBlocked = license.status !== "ready";
+
   return (
     <div className="app-shell">
+      <header className="titlebar">
+        <div className="titlebar-drag">
+          <img className="titlebar-mark" src="./logo.png" alt="" />
+          <p className="brand titlebar-brand">
+            <span className="mit">MIT</span>
+            <span className="share">SHARE</span>
+          </p>
+          {appVersion ? <span className="titlebar-ver">v{appVersion}</span> : null}
+        </div>
+        <div className="titlebar-controls">
+          <button
+            type="button"
+            className="chrome-btn"
+            title="Minimizar"
+            onClick={() => void window.mitshare.minimizeWindow()}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="chrome-btn chrome-close"
+            title="Fechar"
+            onClick={() => void window.mitshare.closeWindow()}
+          >
+            ×
+          </button>
+        </div>
+      </header>
+
+      {licenseBlocked ? (
+        <div className="license-gate">
+          <div className="license-card">
+            <img className="brand-mark" src="./logo.png" alt="" />
+            <h1>Ativação</h1>
+            {license.status === "checking" && (
+              <p className="meta">Verificando licença…</p>
+            )}
+            {license.status === "error" && (
+              <>
+                <p className="error">{license.message}</p>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    setLicense({ status: "checking" });
+                    void resolveLicenseGate().then(setLicense);
+                  }}
+                >
+                  Tentar de novo
+                </button>
+              </>
+            )}
+            {license.status === "need-key" && (
+              <>
+                <p>{license.message || "Informe a chave de ativação."}</p>
+                <p className="meta">
+                  Validade: {license.info.ttlDays} dias por ativação. Quando a chave
+                  da comunidade for trocada, o app pede a nova.
+                </p>
+                <form className="license-form" onSubmit={(e) => void onActivate(e)}>
+                  <label>
+                    Chave de ativação
+                    <input
+                      type="text"
+                      value={activationKey}
+                      onChange={(e) => setActivationKey(e.target.value)}
+                      placeholder="Cole a chave aqui"
+                      autoFocus
+                      disabled={activationBusy}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={activationBusy || !activationKey.trim()}
+                  >
+                    {activationBusy ? "Ativando…" : "Ativar MIT Share"}
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+      <div className="app-body">
       <aside className="sidebar">
         <div className="sidebar-brand">
           <img className="brand-mark" src="./logo.png" alt="" />
@@ -322,6 +554,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`nav-item ${nav === "discord" ? "active" : ""}`}
+            onClick={() => setNav("discord")}
+          >
+            <span className="nav-ico">◎</span> Discord
+          </button>
+          <button
+            type="button"
             className={`nav-item ${nav === "about" ? "active" : ""}`}
             onClick={() => setNav("about")}
           >
@@ -348,6 +587,17 @@ export default function App() {
         <div className="main-body">
           {nav === "transmit" && (
             <div className="transmit-grid">
+              {pendingHost && status !== "live" && (
+                <div className="panel" style={{ gridColumn: "1 / -1" }}>
+                  <p className="meta" style={{ margin: 0 }}>
+                    Sala do Discord pronta: <strong>{pendingHost.code}</strong> — escolha a fonte e
+                    clique em Compartilhar. O link já está (ou será) no #mit-share.
+                  </p>
+                  <button type="button" className="ghost" onClick={() => setPendingHost(null)}>
+                    Usar sala nova em vez desta
+                  </button>
+                </div>
+              )}
               <section className="panel">
                 <div className="panel-head">
                   <h2>Fonte</h2>
@@ -388,15 +638,31 @@ export default function App() {
                     ))}
                   </select>
                 </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={includeAudio}
-                    onChange={(e) => setIncludeAudio(e.target.checked)}
-                    disabled={status === "live"}
-                  />
-                  Incluir áudio do sistema
-                </label>
+                <div className="checks-row">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={includeAudio}
+                      onChange={(e) => setIncludeAudio(e.target.checked)}
+                      disabled={status === "live"}
+                    />
+                    Incluir áudio do sistema
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(pendingHost) || discordAnnounce}
+                      onChange={(e) => setDiscordAnnounce(e.target.checked)}
+                      disabled={status === "live" || Boolean(pendingHost)}
+                    />
+                    Transmitir no Discord
+                  </label>
+                </div>
+                <p className="meta" style={{ marginTop: -6 }}>
+                  {pendingHost
+                    ? "Sala veio do Discord — o link já está no #mit-share."
+                    : "Discord: link no #mit-share (some ao encerrar)."}
+                </p>
                 <label>
                   Senha (opcional)
                   <input
@@ -514,7 +780,48 @@ export default function App() {
                 />
                 Incluir áudio do sistema por padrão
               </label>
-              <p className="meta">Preferências ficam salvas neste computador.</p>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={discordAnnounce}
+                  onChange={(e) => setDiscordAnnounce(e.target.checked)}
+                />
+                Transmitir no Discord (padrão)
+              </label>
+              <p className="meta">
+                Preferências ficam salvas neste computador. O mesmo controle aparece em Transmitir.
+              </p>
+            </div>
+          )}
+
+          {nav === "discord" && (
+            <div className="panel about-card">
+              <h2 style={{ margin: 0 }}>Servidor MIT FPS</h2>
+              <p className="meta">
+                Transmissões pelo bot Discord exigem um destes cargos:{" "}
+                <strong>Moderador</strong>, <strong>Assinante</strong>,{" "}
+                <strong>Server Booster</strong> ou <strong>MitScreamer</strong>.
+              </p>
+              <p className="meta">
+                Moderadores atribuem <strong>MitScreamer</strong> a teladores com{" "}
+                <code>/mitscreamer</code>. Criar link no Discord: <code>/mitshare</code>.
+              </p>
+              {discordInfo?.note && <p className="meta">{discordInfo.note}</p>}
+              {discordError && <p className="error">{discordError}</p>}
+              <div className="row">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!discordInfo?.inviteUrl}
+                  onClick={() => {
+                    if (discordInfo?.inviteUrl) {
+                      void window.mitshare.openExternal(discordInfo.inviteUrl);
+                    }
+                  }}
+                >
+                  {discordInfo?.label || "Entrar no Discord"}
+                </button>
+              </div>
             </div>
           )}
 
@@ -529,6 +836,14 @@ export default function App() {
                 Compartilhe a tela do Windows e envie um link. Quem receber assiste no navegador.
               </p>
               <p className="meta">Versão {appVersion || "—"}</p>
+              {license.status === "ready" && (
+                <p className="meta">
+                  Licença: {license.mode === "open" ? "aberta (comunidade)" : "ativada"}
+                  {license.expiresAt
+                    ? ` · válida até ${new Date(license.expiresAt).toLocaleDateString()}`
+                    : ""}
+                </p>
+              )}
               <div className="row">
                 <button
                   type="button"
@@ -536,6 +851,17 @@ export default function App() {
                   onClick={() => void window.mitshare.openExternal("https://mitshare.vercel.app")}
                 >
                   Abrir site
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() =>
+                    void window.mitshare.openExternal(
+                      discordInfo?.inviteUrl || "https://discord.gg/rtdR6rfVG",
+                    )
+                  }
+                >
+                  Discord
                 </button>
                 <button
                   type="button"
@@ -550,7 +876,17 @@ export default function App() {
         </div>
       </div>
 
-      {updateInfo && <div className="update-toast">{updateInfo}</div>}
+      </div>
+      )}
+
+      {(updateScanning || updateInfo) && (
+        <div className={`update-overlay ${updateScanning ? "scanning" : ""}`} role="status">
+          <div className="update-card">
+            {updateScanning && <div className="update-spinner" aria-hidden />}
+            <p>{updateInfo || "Buscando atualizações…"}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
