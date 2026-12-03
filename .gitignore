@@ -10,7 +10,10 @@ coverage/
 .vite/
 apps/api/data/
 apps/desktop/release/
+*.exe
+!apps/web/public/downloads/.gitkeep
 *.db
 *.db-journal
 .idea/
 .vscode/
+.vercel
