@@ -99,7 +99,7 @@ export default function WatchPage() {
       <main className="shell">
         <form className="card join" onSubmit={handleJoin}>
           <div className="brand-lockup" style={{ marginBottom: 12 }}>
-            <img className="brand-mark" src="/logo.jpg" alt="MIT Share" style={{ width: 56 }} />
+            <img className="brand-mark" src="/logo.png" alt="MIT Share" style={{ width: 56 }} />
             <p className="brand" style={{ fontSize: "1.6rem" }}>
               <span className="mit">MIT</span>
               <span className="share">SHARE</span>

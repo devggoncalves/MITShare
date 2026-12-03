@@ -5,7 +5,7 @@ export default function HomePage() {
     <main className="shell home">
       <div className="home-hero">
         <div className="brand-lockup">
-          <img className="brand-mark" src="/logo.jpg" alt="MIT Share" />
+          <img className="brand-mark" src="/logo.png" alt="MIT Share" />
           <p className="brand">
             <span className="mit">MIT</span>
             <span className="share">SHARE</span>

@@ -1,6 +1,6 @@
 {
   "name": "@mitshare/desktop",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "private": true,
   "author": "MIT Share",
   "description": "MIT Share — compartilhamento de tela com link",
@@ -43,7 +43,8 @@
       "name": "mitshare-desktop"
     },
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "assets"
     },
     "publish": [
       {
@@ -55,11 +56,13 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "build/icon.jpg",
+      "assets/icon.ico",
+      "assets/logo.png",
       "package.json"
     ],
     "asar": true,
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -69,7 +72,7 @@
         }
       ],
       "artifactName": "MITShare-Setup-${version}.${ext}",
-      "signAndEditExecutable": false
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,
@@ -78,7 +81,10 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "MIT Share",
-      "uninstallDisplayName": "MIT Share"
+      "uninstallDisplayName": "MIT Share",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico"
     }
   }
 }

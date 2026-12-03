@@ -1,9 +1,24 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  desktopCapturer,
+  shell,
+  Tray,
+  Menu,
+  nativeImage,
+} = require("electron");
 const path = require("node:path");
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
+let tray = null;
 let autoUpdaterRef = null;
+let isQuitting = false;
+
+function iconPath() {
+  return path.join(__dirname, "../assets/icon.ico");
+}
 
 function sendUpdater(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -11,14 +26,47 @@ function sendUpdater(payload) {
   }
 }
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setSkipTaskbar(false);
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function hideToTray() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setSkipTaskbar(true);
+  mainWindow.hide();
+}
+
+function createTray() {
+  if (tray) return;
+  const image = nativeImage.createFromPath(iconPath());
+  tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image);
+  tray.setToolTip("MIT Share");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: "Abrir MIT Share",
+        click: () => showMainWindow(),
+      },
+      { type: "separator" },
+      {
+        label: "Sair",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+  tray.on("click", () => showMainWindow());
+  tray.on("double-click", () => showMainWindow());
+}
+
 async function runUpdateCheck(reason = "launch") {
   if (!autoUpdaterRef) {
-    sendUpdater({
-      type: "error",
-      message: isDev
-        ? "Auto-update só roda na versão instalada (.exe)."
-        : "Atualizador indisponível neste build.",
-    });
     return { ok: false, error: "updater-unavailable" };
   }
   try {
@@ -36,13 +84,7 @@ function setupAutoUpdater() {
   ipcMain.handle("updater:check", async () => runUpdateCheck("manual"));
   ipcMain.handle("app:getVersion", async () => app.getVersion());
 
-  if (isDev) {
-    sendUpdater({
-      type: "error",
-      message: "Auto-update só roda na versão instalada (.exe).",
-    });
-    return;
-  }
+  if (isDev) return;
 
   let autoUpdater;
   try {
@@ -64,7 +106,7 @@ function setupAutoUpdater() {
       repo: "MITShare",
     });
   } catch {
-    // app-update.yml already points to GitHub; setFeedURL is a hard guarantee.
+    // app-update.yml already points to GitHub
   }
 
   autoUpdater.on("checking-for-update", () => sendUpdater({ type: "checking" }));
@@ -81,6 +123,7 @@ function setupAutoUpdater() {
     sendUpdater({ type: "downloaded", version: info.version });
     setTimeout(() => {
       try {
+        isQuitting = true;
         autoUpdater.quitAndInstall(false, true);
       } catch (err) {
         sendUpdater({
@@ -98,7 +141,6 @@ function setupAutoUpdater() {
     void runUpdateCheck("launch");
   };
 
-  // Check as soon as the window can show UI events, then once more shortly after.
   if (mainWindow) {
     mainWindow.once("ready-to-show", kick);
   }
@@ -114,8 +156,10 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: "#07070a",
     title: "MIT Share",
-    icon: path.join(__dirname, "../build/icon.jpg"),
+    icon: iconPath(),
     show: false,
+    maximizable: false,
+    fullscreenable: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -128,6 +172,22 @@ function createWindow() {
     mainWindow.show();
   });
 
+  mainWindow.on("maximize", () => {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  });
+
+  mainWindow.on("minimize", (event) => {
+    event.preventDefault();
+    hideToTray();
+  });
+
+  mainWindow.on("close", (event) => {
+    if (!isQuitting) {
+      // Close still exits; only minimize goes to tray.
+      isQuitting = true;
+    }
+  });
+
   if (isDev) {
     mainWindow.loadURL("http://localhost:5174");
   } else {
@@ -136,11 +196,17 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  createTray();
   createWindow();
   setupAutoUpdater();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else showMainWindow();
   });
+});
+
+app.on("before-quit", () => {
+  isQuitting = true;
 });
 
 app.on("window-all-closed", () => {

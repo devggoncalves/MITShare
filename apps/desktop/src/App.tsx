@@ -5,8 +5,35 @@ import { createRoom, reportViewers, setRoomStatus } from "./api";
 import { captureSource, type CaptureStats } from "./capture";
 
 type Source = MitShareSource;
+type NavId = "transmit" | "history" | "prefs" | "about";
+
+type HistoryItem = {
+  code: string;
+  title: string;
+  shareUrl: string;
+  at: string;
+};
+
+const HISTORY_KEY = "mitshare.history.v1";
+const PREFS_KEY = "mitshare.prefs.v1";
+
+function loadHistory(): HistoryItem[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as HistoryItem[];
+    return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(items: HistoryItem[]) {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 20)));
+}
 
 export default function App() {
+  const [nav, setNav] = useState<NavId>("transmit");
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [quality, setQuality] = useState<QualityPresetId>("1080p60");
@@ -19,9 +46,11 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<string | null>("Procurando atualização…");
+  const [updateInfo, setUpdateInfo] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>("");
   const [captureStats, setCaptureStats] = useState<CaptureStats | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>(() => loadHistory());
+  const [hostName, setHostName] = useState("Host");
 
   const roomRef = useRef<Room | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -35,6 +64,32 @@ export default function App() {
   }
 
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (!raw) return;
+      const prefs = JSON.parse(raw) as {
+        quality?: QualityPresetId;
+        includeAudio?: boolean;
+        hostName?: string;
+        title?: string;
+      };
+      if (prefs.quality && QUALITY_PRESETS[prefs.quality]) setQuality(prefs.quality);
+      if (typeof prefs.includeAudio === "boolean") setIncludeAudio(prefs.includeAudio);
+      if (prefs.hostName?.trim()) setHostName(prefs.hostName);
+      if (prefs.title?.trim()) setTitle(prefs.title);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ quality, includeAudio, hostName, title }),
+    );
+  }, [quality, includeAudio, hostName, title]);
+
+  useEffect(() => {
     void refreshSources();
     const id = window.setInterval(() => void refreshSources(), 4000);
     return () => window.clearInterval(id);
@@ -44,27 +99,23 @@ export default function App() {
     void window.mitshare.getVersion().then(setAppVersion).catch(() => undefined);
 
     const off = window.mitshare.onUpdaterEvent((payload) => {
-      if (payload.type === "checking") setUpdateInfo("Procurando atualização…");
+      // Keep silent for checking / up-to-date; only surface download/install.
       if (payload.type === "available") {
-        setUpdateInfo(`Nova versão ${payload.version} encontrada. Baixando…`);
-      }
-      if (payload.type === "not-available") {
-        setUpdateInfo(payload.version ? `Você está na versão mais recente (v${payload.version}).` : "Você está na versão mais recente.");
-        window.setTimeout(() => setUpdateInfo(null), 4000);
+        setUpdateInfo(`Atualizando para v${payload.version}…`);
       }
       if (payload.type === "progress") {
         setUpdateInfo(`Baixando atualização… ${Math.round(payload.percent)}%`);
       }
       if (payload.type === "downloaded") {
-        setUpdateInfo(`Versão ${payload.version} pronta. Reiniciando para instalar…`);
+        setUpdateInfo(`v${payload.version} pronta. Reiniciando…`);
       }
-      if (payload.type === "error") {
-        setUpdateInfo(`Auto-update: ${payload.message}`);
+      if (payload.type === "error" || payload.type === "not-available" || payload.type === "checking") {
+        // no noisy banner
       }
     });
 
     void window.mitshare.checkForUpdates();
-    const retry = window.setTimeout(() => void window.mitshare.checkForUpdates(), 5000);
+    const retry = window.setTimeout(() => void window.mitshare.checkForUpdates(), 8000);
     return () => {
       off();
       window.clearTimeout(retry);
@@ -82,11 +133,33 @@ export default function App() {
     [sources, selected],
   );
 
+  const pageTitle = {
+    transmit: "Transmitir",
+    history: "Histórico",
+    prefs: "Preferências",
+    about: "Sobre",
+  }[nav];
+
+  const pageSub = {
+    transmit: "Escolha a fonte, ajuste a qualidade e gere o link.",
+    history: "Links recentes gerados neste computador.",
+    prefs: "Padrões usados ao iniciar uma transmissão.",
+    about: "Identidade e versão do MIT Share.",
+  }[nav];
+
   function syncViewerCount(room: Room) {
     const count = room.remoteParticipants.size;
     setViewers(count);
     const session = sessionRef.current;
     if (session) void reportViewers(session.code, session.hostSecret, count);
+  }
+
+  function pushHistory(item: HistoryItem) {
+    setHistory((prev) => {
+      const next = [item, ...prev.filter((h) => h.code !== item.code)].slice(0, 20);
+      saveHistory(next);
+      return next;
+    });
   }
 
   async function startShare() {
@@ -96,7 +169,7 @@ export default function App() {
     try {
       const created = await createRoom({
         title,
-        hostDisplayName: "Host",
+        hostDisplayName: hostName.trim() || "Host",
         quality,
         includeAudio,
         visibility: password.trim() ? "password" : "public",
@@ -108,6 +181,12 @@ export default function App() {
         hostSecret: created.hostSecret,
       };
       setShareUrl(created.shareUrl);
+      pushHistory({
+        code: created.room.code,
+        title,
+        shareUrl: created.shareUrl,
+        at: new Date().toISOString(),
+      });
 
       const { stream: media, stats } = await captureSource(selected, quality, includeAudio);
       localStreamRef.current = media;
@@ -158,6 +237,7 @@ export default function App() {
       await setRoomStatus(created.room.code, created.hostSecret, "live");
       setStatus("live");
       syncViewerCount(room);
+      setNav("transmit");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao iniciar");
       await stopShare(true);
@@ -192,144 +272,285 @@ export default function App() {
     if (!silent) setShareUrl("");
   }
 
-  async function copyLink() {
-    if (!shareUrl) return;
-    await navigator.clipboard.writeText(shareUrl);
+  async function copyLink(url = shareUrl) {
+    if (!url) return;
+    await navigator.clipboard.writeText(url);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
   }
 
+  function clearHistory() {
+    setHistory([]);
+    saveHistory([]);
+  }
+
   return (
-    <div className="app">
-      <header className="top">
-        <div className="brand-lockup">
-          <img className="brand-mark" src="./logo.jpg" alt="MIT Share" />
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <img className="brand-mark" src="./logo.png" alt="" />
           <div>
             <p className="brand">
               <span className="mit">MIT</span>
               <span className="share">SHARE</span>
             </p>
-            <h1>Compartilhar tela</h1>
+            <p className="brand-sub">Desktop</p>
           </div>
         </div>
-        <div className="top-actions">
-          {appVersion && <span className="version-chip">v{appVersion}</span>}
+
+        <nav className="nav" aria-label="Principal">
           <button
             type="button"
-            className="ghost"
-            onClick={() => {
-              setUpdateInfo("Procurando atualização…");
-              void window.mitshare.checkForUpdates();
-            }}
+            className={`nav-item ${nav === "transmit" ? "active" : ""}`}
+            onClick={() => setNav("transmit")}
           >
-            Verificar update
+            <span className="nav-ico">◉</span> Transmitir
           </button>
-          <div className={`pill ${status}`}>{status === "live" ? "AO VIVO" : "Pronto"}</div>
-        </div>
-      </header>
+          <button
+            type="button"
+            className={`nav-item ${nav === "history" ? "active" : ""}`}
+            onClick={() => setNav("history")}
+          >
+            <span className="nav-ico">◷</span> Histórico
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${nav === "prefs" ? "active" : ""}`}
+            onClick={() => setNav("prefs")}
+          >
+            <span className="nav-ico">⚙</span> Preferências
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${nav === "about" ? "active" : ""}`}
+            onClick={() => setNav("about")}
+          >
+            <span className="nav-ico">ⓘ</span> Sobre
+          </button>
+        </nav>
 
-      {updateInfo && <p className="update-banner">{updateInfo}</p>}
-
-      <section className="grid">
-        <div className="panel">
-          <div className="panel-head">
-            <h2>Fonte</h2>
-            <button className="ghost" type="button" onClick={() => void refreshSources()}>
-              Atualizar
-            </button>
+        <div className="sidebar-footer">
+          <div className="sidebar-meta">
+            <span>{appVersion ? `v${appVersion}` : "MIT Share"}</span>
+            <div className={`pill ${status}`}>{status === "live" ? "AO VIVO" : "Pronto"}</div>
           </div>
-          <div className="sources">
-            {sources.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className={`source ${selected === s.id ? "active" : ""}`}
-                onClick={() => setSelected(s.id)}
-                disabled={status === "live"}
-              >
-                <img src={s.thumbnailDataUrl} alt="" />
-                <span>{s.name}</span>
-              </button>
-            ))}
-          </div>
         </div>
+      </aside>
 
-        <div className="panel side">
-          <label>
-            Título
-            <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={status === "live"} />
-          </label>
-          <label>
-            Qualidade
-            <select
-              value={quality}
-              onChange={(e) => setQuality(e.target.value as QualityPresetId)}
-              disabled={status === "live"}
-            >
-              {Object.values(QUALITY_PRESETS).map((p) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={includeAudio}
-              onChange={(e) => setIncludeAudio(e.target.checked)}
-              disabled={status === "live"}
-            />
-            Incluir áudio do sistema
-          </label>
-          <label>
-            Senha (opcional)
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={status === "live"}
-              placeholder="Deixe vazio = público"
-            />
-          </label>
+      <div className="main">
+        <header className="main-header">
+          <div>
+            <h1>{pageTitle}</h1>
+            <p>{pageSub}</p>
+          </div>
+        </header>
 
-          {status !== "live" ? (
-            <button className="primary" type="button" disabled={busy || !selected} onClick={() => void startShare()}>
-              {busy ? "Iniciando…" : "Compartilhar minha tela"}
-            </button>
-          ) : (
-            <button className="danger" type="button" onClick={() => void stopShare()}>
-              Encerrar transmissão
-            </button>
+        <div className="main-body">
+          {nav === "transmit" && (
+            <div className="transmit-grid">
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>Fonte</h2>
+                  <button className="ghost" type="button" onClick={() => void refreshSources()}>
+                    Atualizar
+                  </button>
+                </div>
+                <div className="sources">
+                  {sources.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`source ${selected === s.id ? "active" : ""}`}
+                      onClick={() => setSelected(s.id)}
+                      disabled={status === "live"}
+                    >
+                      <img src={s.thumbnailDataUrl} alt="" />
+                      <span>{s.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="panel controls">
+                <label>
+                  Título
+                  <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={status === "live"} />
+                </label>
+                <label>
+                  Qualidade
+                  <select
+                    value={quality}
+                    onChange={(e) => setQuality(e.target.value as QualityPresetId)}
+                    disabled={status === "live"}
+                  >
+                    {Object.values(QUALITY_PRESETS).map((p) => (
+                      <option key={p.id} value={p.id}>{p.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={includeAudio}
+                    onChange={(e) => setIncludeAudio(e.target.checked)}
+                    disabled={status === "live"}
+                  />
+                  Incluir áudio do sistema
+                </label>
+                <label>
+                  Senha (opcional)
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    disabled={status === "live"}
+                    placeholder="Vazio = público"
+                  />
+                </label>
+
+                {status !== "live" ? (
+                  <button className="primary" type="button" disabled={busy || !selected} onClick={() => void startShare()}>
+                    {busy ? "Iniciando…" : "Compartilhar tela"}
+                  </button>
+                ) : (
+                  <button className="danger" type="button" onClick={() => void stopShare()}>
+                    Encerrar transmissão
+                  </button>
+                )}
+
+                {shareUrl && (
+                  <div className="link-box">
+                    <p>Link da sala</p>
+                    <code>{shareUrl}</code>
+                    <div className="row">
+                      <button type="button" className="ghost" onClick={() => void copyLink()}>
+                        {copied ? "Copiado" : "Copiar link"}
+                      </button>
+                      <button type="button" className="ghost" onClick={() => void window.mitshare.openExternal(shareUrl)}>
+                        Abrir no navegador
+                      </button>
+                    </div>
+                    <p className="meta">{viewers} espectador(es) · {selectedSource?.name}</p>
+                    {captureStats && (
+                      <p className="meta capture-stats">
+                        Captura: {captureStats.width}×{captureStats.height} @ {captureStats.frameRate} fps
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {error && <p className="error">{error}</p>}
+
+                <div className="panel preview-panel" style={{ marginTop: 4 }}>
+                  <div className="panel-head">
+                    <h2>Preview</h2>
+                  </div>
+                  <video ref={previewRef} muted autoPlay playsInline />
+                </div>
+              </section>
+            </div>
           )}
 
-          {shareUrl && (
-            <div className="link-box">
-              <p>Link da sala</p>
-              <code>{shareUrl}</code>
-              <div className="row">
-                <button type="button" className="ghost" onClick={() => void copyLink()}>
-                  {copied ? "Copiado" : "Copiar link"}
-                </button>
-                <button type="button" className="ghost" onClick={() => void window.mitshare.openExternal(shareUrl)}>
-                  Abrir no navegador
-                </button>
+          {nav === "history" && (
+            <div className="stack">
+              <div className="panel-head" style={{ padding: 0 }}>
+                <h2>Sessões recentes</h2>
+                {history.length > 0 && (
+                  <button type="button" className="ghost" onClick={clearHistory}>
+                    Limpar
+                  </button>
+                )}
               </div>
-              <p className="meta">{viewers} espectador(es) · {selectedSource?.name}</p>
-              {captureStats && (
-                <p className="meta capture-stats">
-                  Captura real: {captureStats.width}×{captureStats.height} @ {captureStats.frameRate} fps
-                </p>
+              {history.length === 0 ? (
+                <div className="empty">Nenhum link gerado ainda neste PC.</div>
+              ) : (
+                history.map((item) => (
+                  <article key={`${item.code}-${item.at}`} className="list-card">
+                    <strong>{item.title || item.code}</strong>
+                    <p className="meta">{new Date(item.at).toLocaleString()} · {item.code}</p>
+                    <code className="meta">{item.shareUrl}</code>
+                    <div className="row">
+                      <button type="button" className="ghost" onClick={() => void copyLink(item.shareUrl)}>
+                        Copiar
+                      </button>
+                      <button type="button" className="ghost" onClick={() => void window.mitshare.openExternal(item.shareUrl)}>
+                        Abrir
+                      </button>
+                    </div>
+                  </article>
+                ))
               )}
             </div>
           )}
 
-          {error && <p className="error">{error}</p>}
-        </div>
-      </section>
+          {nav === "prefs" && (
+            <div className="prefs-grid panel">
+              <label>
+                Nome do host
+                <input value={hostName} onChange={(e) => setHostName(e.target.value)} />
+              </label>
+              <label>
+                Título padrão
+                <input value={title} onChange={(e) => setTitle(e.target.value)} disabled={status === "live"} />
+              </label>
+              <label>
+                Qualidade padrão
+                <select
+                  value={quality}
+                  onChange={(e) => setQuality(e.target.value as QualityPresetId)}
+                  disabled={status === "live"}
+                >
+                  {Object.values(QUALITY_PRESETS).map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={includeAudio}
+                  onChange={(e) => setIncludeAudio(e.target.checked)}
+                  disabled={status === "live"}
+                />
+                Incluir áudio do sistema por padrão
+              </label>
+              <p className="meta">Preferências ficam salvas neste computador.</p>
+            </div>
+          )}
 
-      <section className="preview panel">
-        <h2>Preview local</h2>
-        <video ref={previewRef} muted autoPlay playsInline />
-      </section>
+          {nav === "about" && (
+            <div className="panel about-card">
+              <img className="brand-mark" src="./logo.png" alt="MIT Share" />
+              <p className="brand" style={{ fontSize: "1.6rem" }}>
+                <span className="mit">MIT</span>
+                <span className="share">SHARE</span>
+              </p>
+              <p className="meta">
+                Compartilhe a tela do Windows e envie um link. Quem receber assiste no navegador.
+              </p>
+              <p className="meta">Versão {appVersion || "—"}</p>
+              <div className="row">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void window.mitshare.openExternal("https://mitshare.vercel.app")}
+                >
+                  Abrir site
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void window.mitshare.openExternal("https://github.com/devggoncalves/MITShare")}
+                >
+                  GitHub
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {updateInfo && <div className="update-toast">{updateInfo}</div>}
     </div>
   );
 }
